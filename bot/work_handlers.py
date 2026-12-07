@@ -507,16 +507,23 @@ async def _begin_report(
             "Отчёт за будущую дату заполнить нельзя. Выберите другую дату."
         )
         return
+    loading_message = await source_message.answer(
+        f"{MINIMAL_FLOWER} Загружаю данные отчёта…"
+    )
     try:
         context = await api.get_work_report_context(
             telegram_id,
             report_date.isoformat(),
         )
     except SakuraApiError:
-        await source_message.answer(
+        await loading_message.edit_text(
             "Не удалось загрузить данные отчёта. Попробуйте немного позже."
         )
         return
+    try:
+        await loading_message.delete()
+    except TelegramBadRequest:
+        pass
     if not context.employee_found:
         await source_message.answer("Не удалось подтвердить доступ. Обратитесь к создателю.")
         return

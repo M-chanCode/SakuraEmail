@@ -321,6 +321,30 @@ class ApiParsingTests(unittest.IsolatedAsyncioTestCase):
             report_date="2026-10-12",
         )
 
+    async def test_report_context_retries_one_transient_read_failure(self) -> None:
+        api = SakuraAppsScriptApi("https://example.com/exec", "x" * 32)
+        api._post = AsyncMock(
+            side_effect=[
+                SakuraApiUnavailable("temporary timeout"),
+                {
+                    "employee_found": True,
+                    "found": False,
+                    "editable": True,
+                    "report_date": "2026-12-04",
+                    "catalog": [
+                        {"article": "FGR", "name": "Фигурка", "coefficient": 1}
+                    ],
+                    "items": [],
+                },
+            ]
+        )
+
+        context = await api.get_work_report_context(101, "2026-12-04")
+
+        self.assertTrue(context.employee_found)
+        self.assertEqual(context.report.report_date, "2026-12-04")
+        self.assertEqual(api._post.await_count, 2)
+
     async def test_missing_report_dates_are_limited_to_requested_dates(self) -> None:
         api = SakuraAppsScriptApi("https://example.com/exec", "x" * 32)
         api._post = AsyncMock(

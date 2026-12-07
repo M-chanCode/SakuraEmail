@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -344,7 +345,7 @@ class SakuraAppsScriptApi:
         telegram_id: int,
         report_date: str,
     ) -> WorkReportContext:
-        payload = await self._post(
+        payload = await self._post_read_with_retry(
             "bot_report_context",
             telegram_id=str(telegram_id),
             report_date=report_date,
@@ -391,6 +392,14 @@ class SakuraAppsScriptApi:
             catalog=tuple(catalog),
             report=report,
         )
+
+    async def _post_read_with_retry(self, action: str, **values: Any) -> dict[str, Any]:
+        """Retry one idempotent read after a transient Apps Script failure."""
+        try:
+            return await self._post(action, **values)
+        except SakuraApiUnavailable:
+            await asyncio.sleep(0.25)
+            return await self._post(action, **values)
 
     async def get_missing_work_report_dates(
         self,

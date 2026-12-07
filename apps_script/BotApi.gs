@@ -239,7 +239,8 @@ function botGetWorkProfile_(payload) {
     };
   }
 
-  const databaseTable = getTable_(DATABASE_SHEET_NAMES);
+  const spreadsheet = SpreadsheetApp.openById(SPREADSHEET_ID);
+  const databaseTable = botGetTableByNames_(spreadsheet, DATABASE_SHEET_NAMES);
   const databaseDefinitions = databaseColumns_();
   const databaseColumns = getRequiredColumns_(databaseTable.headers, {
     fio: databaseDefinitions.fio,
@@ -260,9 +261,9 @@ function botGetWorkProfile_(payload) {
   }
 
   const fullName = String(cell_(worker, databaseColumns.fio)).trim();
-  const multiplierCatalog = botReadMultiplierCatalog_();
+  const multiplierCatalog = botReadMultiplierCatalog_(spreadsheet);
   const multiplierMap = botMultiplierMap_(multiplierCatalog);
-  const transactions = botReadWorkTransactions_();
+  const transactions = botReadWorkTransactions_(spreadsheet);
   const today = botMoscowCalendarDate_(new Date());
   const todayKey = botReportDateKey_(today);
   const tomorrowKey = botReportDateKey_(botAddCalendarDays_(today, 1));
@@ -276,17 +277,31 @@ function botGetWorkProfile_(payload) {
     telegram_id: telegramId,
     full_name: fullName,
     display_name: botShortEmployeeName_(fullName),
-    stats: {
-      today: botCalculatePoints_(transactions, multiplierMap, telegramId, todayKey, tomorrowKey),
-      week: botCalculatePoints_(transactions, multiplierMap, telegramId, weekStartKey, tomorrowKey),
-      month: botCalculatePoints_(
-        transactions,
-        multiplierMap,
-        telegramId,
-        pointsPeriod.startKey,
-        tomorrowKey
-      )
-    }
+    stats: botBuildWorkStats_(
+      transactions,
+      multiplierMap,
+      telegramId,
+      todayKey,
+      tomorrowKey,
+      weekStartKey,
+      pointsPeriod.startKey
+    )
+  };
+}
+
+function botBuildWorkStats_(
+  transactions,
+  multiplierMap,
+  telegramId,
+  todayKey,
+  tomorrowKey,
+  weekStartKey,
+  monthStartKey
+) {
+  return {
+    today: botCalculatePoints_(transactions, multiplierMap, telegramId, todayKey, tomorrowKey),
+    week: botCalculatePoints_(transactions, multiplierMap, telegramId, weekStartKey, tomorrowKey),
+    month: botCalculatePoints_(transactions, multiplierMap, telegramId, monthStartKey, tomorrowKey)
   };
 }
 
@@ -490,7 +505,8 @@ function botGetReportCatalog_(payload) {
     };
   }
 
-  if (!botWorkerExists_(telegramId)) {
+  const spreadsheet = SpreadsheetApp.openById(SPREADSHEET_ID);
+  if (!botWorkerExists_(telegramId, spreadsheet)) {
     return {
       ok: true,
       found: false,
@@ -503,7 +519,7 @@ function botGetReportCatalog_(payload) {
     ok: true,
     found: true,
     telegram_id: telegramId,
-    items: botReadMultiplierCatalog_()
+    items: botReadMultiplierCatalog_(spreadsheet)
   };
 }
 
@@ -534,7 +550,8 @@ function botGetReportContext_(payload) {
       items: []
     };
   }
-  if (!botWorkerExists_(telegramId)) {
+  const spreadsheet = SpreadsheetApp.openById(SPREADSHEET_ID);
+  if (!botWorkerExists_(telegramId, spreadsheet)) {
     return {
       ok: true,
       employee_found: false,
@@ -546,7 +563,7 @@ function botGetReportContext_(payload) {
     };
   }
 
-  const transactions = botReadWorkTransactions_();
+  const transactions = botReadWorkTransactions_(spreadsheet);
   const items = botReportItemsForDate_(transactions, telegramId, reportDate);
   return {
     ok: true,
@@ -554,7 +571,7 @@ function botGetReportContext_(payload) {
     found: items.length > 0,
     editable: botIsEditableReportDate_(reportDate, new Date()),
     report_date: botReportDateKey_(reportDate),
-    catalog: botReadMultiplierCatalog_(),
+    catalog: botReadMultiplierCatalog_(spreadsheet),
     items
   };
 }
@@ -588,7 +605,8 @@ function botGetWorkReport_(payload) {
     };
   }
 
-  if (!botWorkerExists_(telegramId)) {
+  const spreadsheet = SpreadsheetApp.openById(SPREADSHEET_ID);
+  if (!botWorkerExists_(telegramId, spreadsheet)) {
     return {
       ok: true,
       employee_found: false,
@@ -599,7 +617,11 @@ function botGetWorkReport_(payload) {
     };
   }
 
-  const items = botReportItemsForDate_(botReadWorkTransactions_(), telegramId, reportDate);
+  const items = botReportItemsForDate_(
+    botReadWorkTransactions_(spreadsheet),
+    telegramId,
+    reportDate
+  );
 
   return {
     ok: true,
@@ -785,8 +807,10 @@ function botSaveWorkReport_(payload) {
   };
 }
 
-function botWorkerExists_(telegramId) {
-  const databaseTable = getTable_(DATABASE_SHEET_NAMES);
+function botWorkerExists_(telegramId, spreadsheet) {
+  const databaseTable = spreadsheet
+    ? botGetTableByNames_(spreadsheet, DATABASE_SHEET_NAMES)
+    : getTable_(DATABASE_SHEET_NAMES);
   const databaseDefinitions = databaseColumns_();
   const databaseColumns = getRequiredColumns_(databaseTable.headers, {
     telegramId: databaseDefinitions.telegramId
@@ -811,8 +835,10 @@ function botShortEmployeeName_(fullName) {
   return parts.join(' ');
 }
 
-function botReadMultiplierCatalog_() {
-  const table = getTable_(WORK_MULTIPLIER_SHEET_NAMES);
+function botReadMultiplierCatalog_(spreadsheet) {
+  const table = spreadsheet
+    ? botGetTableByNames_(spreadsheet, WORK_MULTIPLIER_SHEET_NAMES)
+    : getTable_(WORK_MULTIPLIER_SHEET_NAMES);
   const items = [];
   const positionsByArticle = Object.create(null);
 
@@ -853,8 +879,8 @@ function botMultiplierMap_(catalog) {
   return result;
 }
 
-function botReadWorkTransactions_() {
-  const sheet = botGetSheetByNames_(WORK_REPORT_SHEET_NAMES);
+function botReadWorkTransactions_(spreadsheet) {
+  const sheet = botGetSheetByNames_(WORK_REPORT_SHEET_NAMES, spreadsheet);
   const lastDataRow = botLastNonEmptyRowInColumn_(sheet, 4);
   if (lastDataRow < 2) {
     return [];
@@ -1090,15 +1116,37 @@ function botAddCalendarDays_(value, days) {
   return new Date(value.getTime() + days * 86400000);
 }
 
-function botGetSheetByNames_(sheetNames) {
-  const spreadsheet = SpreadsheetApp.openById(SPREADSHEET_ID);
+function botGetSheetByNames_(sheetNames, spreadsheet) {
+  const source = spreadsheet || SpreadsheetApp.openById(SPREADSHEET_ID);
   for (const sheetName of sheetNames) {
-    const sheet = spreadsheet.getSheetByName(sheetName);
+    const sheet = source.getSheetByName(sheetName);
     if (sheet) {
       return sheet;
     }
   }
   throw new Error('Sheet not found: ' + sheetNames.join(' / '));
+}
+
+function botGetTableByNames_(spreadsheet, sheetNames) {
+  const sheet = botGetSheetByNames_(sheetNames, spreadsheet);
+  const values = sheet.getDataRange().getValues();
+  if (values.length < 1) {
+    throw new Error('Sheet is empty: ' + sheet.getName());
+  }
+
+  const headers = values[0].map(normalizeHeader_);
+  const rows = [];
+  for (let index = 1; index < values.length; index += 1) {
+    rows.push({
+      rowNumber: index + 1,
+      values: values[index]
+    });
+  }
+  return {
+    sheet,
+    headers,
+    rows
+  };
 }
 
 function botIsAuthorized_(payload) {

@@ -99,7 +99,7 @@ class StickerPackResponder:
         self._file_ids: tuple[str, ...] = ()
         self._lock = asyncio.Lock()
 
-    async def choose(self, bot: Bot) -> str | None:
+    async def _load(self, bot: Bot) -> tuple[str, ...]:
         if not self._file_ids:
             async with self._lock:
                 if not self._file_ids:
@@ -111,7 +111,15 @@ class StickerPackResponder:
                         for sticker in sticker_set.stickers
                         if sticker.file_id
                     )
+        return self._file_ids
+
+    async def choose(self, bot: Bot) -> str | None:
+        await self._load(bot)
         return random.choice(self._file_ids) if self._file_ids else None
+
+    async def last(self, bot: Bot) -> str | None:
+        await self._load(bot)
+        return self._file_ids[-1] if self._file_ids else None
 
 
 def build_router(
@@ -192,6 +200,14 @@ def build_router(
         await state.clear()
         await state.set_state(ApplicationStates.waiting_for_reason)
         if callback.message is not None:
+            try:
+                sticker_file_id = await sticker_responder.last(bot)
+                if sticker_file_id:
+                    await callback.message.answer_sticker(sticker=sticker_file_id)
+            except TelegramAPIError:
+                # The application flow must remain available if Telegram cannot
+                # load or send the decorative sticker.
+                pass
             prompt = await callback.message.answer(
                 APPLICATION_PROMPT,
                 reply_markup=cancel_action_keyboard(),

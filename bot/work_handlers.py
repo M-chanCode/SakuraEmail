@@ -375,12 +375,16 @@ def build_work_router(
     async def open_settings(message: Message) -> None:
         user = _require_user(message.from_user)
         await _save_user(database, user, user.id == settings.owner_id)
+        loading_message = await message.answer(
+            f"{MINIMAL_FLOWER} Подгружаю Кабинет…"
+        )
         await _send_settings(
             message,
             user.id,
             database,
             api,
             is_art_director=user.id == settings.art_director_id,
+            loading_message=loading_message,
         )
 
     @router.callback_query(F.data == "work_schedule_change")
@@ -563,20 +567,46 @@ async def _send_settings(
     database: Database,
     api: SakuraAppsScriptApi,
     is_art_director: bool = False,
+    loading_message: Message | None = None,
 ) -> None:
     try:
         profile = await api.get_work_profile(telegram_id)
     except SakuraApiError:
-        await message.answer("Не удалось загрузить личный кабинет. Попробуйте немного позже.")
+        await _deliver_settings_message(
+            message,
+            loading_message,
+            "Не удалось загрузить личный кабинет. Попробуйте немного позже.",
+        )
         return
     if profile is None:
-        await message.answer("Не удалось подтвердить доступ. Обратитесь к создателю.")
+        await _deliver_settings_message(
+            message,
+            loading_message,
+            "Не удалось подтвердить доступ. Обратитесь к создателю.",
+        )
         return
     work_settings = await database.get_work_settings(telegram_id)
-    await message.answer(
+    await _deliver_settings_message(
+        message,
+        loading_message,
         _format_settings(profile, work_settings, is_art_director=is_art_director),
         reply_markup=work_settings_keyboard(work_settings.notifications_enabled),
     )
+
+
+async def _deliver_settings_message(
+    source_message: Message,
+    loading_message: Message | None,
+    text: str,
+    reply_markup=None,
+) -> None:
+    if loading_message is not None:
+        try:
+            await loading_message.edit_text(text, reply_markup=reply_markup)
+            return
+        except TelegramBadRequest:
+            pass
+    await source_message.answer(text, reply_markup=reply_markup)
 
 
 def parse_report_text(value: str) -> tuple[WorkReportItem, ...]:

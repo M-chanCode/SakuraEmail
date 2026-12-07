@@ -35,6 +35,24 @@ class StickerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(second, {"sticker-1", "sticker-2"})
         bot.get_sticker_set.assert_awaited_once_with(name="AinoStick")
 
+    async def test_last_sticker_uses_pack_order_and_shared_cache(self) -> None:
+        bot = AsyncMock(spec=Bot)
+        bot.get_sticker_set.return_value = SimpleNamespace(
+            stickers=[
+                SimpleNamespace(file_id="sticker-1"),
+                SimpleNamespace(file_id="sticker-2"),
+                SimpleNamespace(file_id="sticker-last"),
+            ]
+        )
+        responder = StickerPackResponder("AinoStick")
+
+        self.assertEqual(await responder.last(bot), "sticker-last")
+        self.assertIn(
+            await responder.choose(bot),
+            {"sticker-1", "sticker-2", "sticker-last"},
+        )
+        bot.get_sticker_set.assert_awaited_once_with(name="AinoStick")
+
     async def test_custom_emoji_ids_are_deduplicated(self) -> None:
         custom = SimpleNamespace(
             type=MessageEntityType.CUSTOM_EMOJI,

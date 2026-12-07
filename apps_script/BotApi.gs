@@ -563,8 +563,7 @@ function botGetReportContext_(payload) {
     };
   }
 
-  const transactions = botReadWorkTransactions_(spreadsheet);
-  const items = botReportItemsForDate_(transactions, telegramId, reportDate);
+  const items = botReadWorkReportItems_(spreadsheet, telegramId, reportDate);
   return {
     ok: true,
     employee_found: true,
@@ -617,11 +616,7 @@ function botGetWorkReport_(payload) {
     };
   }
 
-  const items = botReportItemsForDate_(
-    botReadWorkTransactions_(spreadsheet),
-    telegramId,
-    reportDate
-  );
+  const items = botReadWorkReportItems_(spreadsheet, telegramId, reportDate);
 
   return {
     ok: true,
@@ -913,23 +908,89 @@ function botReadWorkTransactions_(spreadsheet) {
   return transactions;
 }
 
-function botReportItemsForDate_(transactions, telegramId, reportDate) {
+function botReadWorkReportItems_(spreadsheet, telegramId, reportDate) {
+  const sheet = botGetSheetByNames_(WORK_REPORT_SHEET_NAMES, spreadsheet);
+  const lastDataRow = botLastNonEmptyRowInColumn_(sheet, 4);
+  if (lastDataRow < 2) {
+    return [];
+  }
+
+  const rowCount = lastDataRow - 1;
+  const dateValues = sheet.getRange(2, 1, rowCount, 1).getValues();
+  const reportDateKey = botReportDateKey_(reportDate);
+  const dayStart = Utilities.parseDate(
+    reportDateKey + ' 00:00:00',
+    WORK_TIME_ZONE,
+    'yyyy-MM-dd HH:mm:ss'
+  ).getTime();
+  const dayEnd = dayStart + 86400000;
+  const matchingRows = [];
+
+  for (let index = 0; index < dateValues.length; index += 1) {
+    const value = parseDateValue_(dateValues[index][0]);
+    if (value && value.getTime() >= dayStart && value.getTime() < dayEnd) {
+      matchingRows.push(index + 2);
+    }
+  }
+
+  if (matchingRows.length === 0) {
+    return [];
+  }
+
   const itemsByArticle = Object.create(null);
   const articleOrder = [];
-  const reportDateKey = botReportDateKey_(reportDate);
 
-  for (const transaction of transactions) {
-    if (
-      transaction.telegramId !== telegramId ||
-      botReportDateKey_(transaction.date) !== reportDateKey
-    ) {
-      continue;
+  const addReportValues = values => {
+    for (const row of values) {
+      const rowTelegramId = normalizeTelegramId_(row[0]);
+      const article = botNormalizeArticle_(row[1]);
+      const quantity = Number(row[2]);
+      if (
+        rowTelegramId !== telegramId ||
+        !article ||
+        !Number.isInteger(quantity) ||
+        quantity <= 0
+      ) {
+        continue;
+      }
+      if (!Object.prototype.hasOwnProperty.call(itemsByArticle, article)) {
+        itemsByArticle[article] = 0;
+        articleOrder.push(article);
+      }
+      itemsByArticle[article] += quantity;
     }
-    if (!Object.prototype.hasOwnProperty.call(itemsByArticle, transaction.article)) {
-      itemsByArticle[transaction.article] = 0;
-      articleOrder.push(transaction.article);
+  };
+
+  const rowGroups = [];
+  let groupStart = matchingRows[0];
+  let previousRow = matchingRows[0];
+  for (let index = 1; index < matchingRows.length; index += 1) {
+    const rowNumber = matchingRows[index];
+    if (rowNumber !== previousRow + 1) {
+      rowGroups.push({
+        start: groupStart,
+        count: previousRow - groupStart + 1
+      });
+      groupStart = rowNumber;
     }
-    itemsByArticle[transaction.article] += transaction.quantity;
+    previousRow = rowNumber;
+  }
+  rowGroups.push({
+    start: groupStart,
+    count: previousRow - groupStart + 1
+  });
+
+  // A heavily fragmented historical day is cheaper to read in one pass than
+  // through dozens of small Spreadsheet service calls.
+  if (rowGroups.length > 8 || matchingRows.length > rowCount / 3) {
+    const allReportValues = sheet.getRange(2, 4, rowCount, 3).getValues();
+    for (const rowNumber of matchingRows) {
+      addReportValues([allReportValues[rowNumber - 2]]);
+    }
+  } else {
+    for (const group of rowGroups) {
+      addReportValues(sheet.getRange(group.start, 4, group.count, 3).getValues());
+    }
   }
 
   return articleOrder.map(article => ({
